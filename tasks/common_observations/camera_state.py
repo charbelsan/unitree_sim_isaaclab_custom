@@ -16,12 +16,15 @@ import queue
 # add the project root directory to the path, so that the shared memory tool can be imported
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(__file__))))
 from image_server.shared_memory_utils import MultiImageWriter
+from utils.camera_saver import CameraSaver
 
 if TYPE_CHECKING:
     from isaaclab.envs import ManagerBasedRLEnv
 
 # create the global multi-image shared memory writer
 multi_image_writer = MultiImageWriter()
+# create the global camera saver for MCP access
+camera_saver = CameraSaver()
 
 def set_writer_options(enable_jpeg: bool = False, jpeg_quality: int = 85, skip_cvtcolor: bool = False):
     try:
@@ -162,14 +165,18 @@ def get_camera_image(
     if images and _camera_cache['frame_step'] == 0:
         _ensure_async_started()
         try:
-            
+
             if _async_queue.full():
                 _async_queue.get_nowait()
             _async_queue.put_nowait(images)
+
+            # Also save to file for MCP access
+            if "head" in images:
+                camera_saver.save_frame(images["head"], "front_camera")
         except Exception:
             pass
     elif not images:
         print("[camera_state] No camera images found in the environment")
-    
+
     return _return_placeholder
 

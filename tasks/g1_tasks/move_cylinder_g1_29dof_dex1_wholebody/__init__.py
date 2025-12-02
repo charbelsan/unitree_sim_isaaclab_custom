@@ -5,6 +5,7 @@
 import gymnasium as gym
 
 from . import move_cylinder_g1_29dof_dex1_hw_env_cfg
+from . import move_cylinder_g1_29dof_dex1_hw_demo_env_cfg
 
 
 gym.register(
@@ -12,6 +13,16 @@ gym.register(
     entry_point="isaaclab.envs:ManagerBasedRLEnv",
     kwargs={
         "env_cfg_entry_point": move_cylinder_g1_29dof_dex1_hw_env_cfg.MoveCylinderG129Dex1WholebodyEnvCfg,
+    },
+    disable_env_checker=True,
+)
+
+# Demo-optimized variant with lightweight scene for stable 30+ min GUI demos
+gym.register(
+    id="Isaac-Move-Cylinder-G129-Dex1-Wholebody-Demo",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    kwargs={
+        "env_cfg_entry_point": move_cylinder_g1_29dof_dex1_hw_demo_env_cfg.MoveCylinderG129Dex1WholebodyDemoEnvCfg,
     },
     disable_env_checker=True,
 )

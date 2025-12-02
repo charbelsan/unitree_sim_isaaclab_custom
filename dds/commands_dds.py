@@ -64,6 +64,8 @@ class RunCommandDDS(DDSObject):
                 "run_command": msg.data
             }
             self.output_shm.write_data(cmd_data)
+            # DEBUG: Log received commands for verification
+            print(f"[DDS COMMAND RECEIVED] {msg.data}")
         except Exception as e:
             print(f"run_command_dds [{self.node_name}] Failed to process the subscribe data: {e}")
             return {}
