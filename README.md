@@ -122,6 +122,74 @@ Currently, the project employs Unitree G1/H1-2 robots equipped with different ac
   </tr>
 </table>
 
+## 1、 🚀 Quick Start (No DDS Controller Required)
+
+To preview a task in the GUI without setting up DDS, use the helper script that already applies the DCV rendering fixes (DLSS disabled, GCC 12 preload, hang detector tuning):
+
+```bash
+cd ~/unitree_sim_isaaclab
+./launch_g1_gui.sh --task Isaac-PickPlace-RedBlock-G129-Dex1-Joint --action_source trajectory
+```
+
+* `--action_source trajectory` plays the bundled demo so the robot immediately moves.
+* Cameras are enabled automatically; avoid `--enable_dex1_dds` unless you are publishing DDS commands.
+
+For a headless run (ideal for MCP integration or training) use:
+
+```bash
+cd ~/unitree_sim_isaaclab
+./launch_g1_headless.sh --task Isaac-PickPlace-RedBlock-G129-Dex1-Joint --action_source trajectory
+```
+
+> **Note:** Combining `--enable_dex1_dds` with the camera helpers will raise `RuntimeError: A camera was spawned without the --enable_cameras flag` unless a DDS controller is connected. Stick to `--action_source trajectory` when you just want to see the stage.
+
+### 1.1 G1 Whole‑Body Locomotion with DDS + MCP
+
+For G1 whole‑body tasks (mobile base + arms) controlled over DDS from an MCP server, use the following pattern:
+
+1. **Start the sim (Wholebody + Dex1, DDS enabled)**
+
+```bash
+cd ~/unitree_sim_isaaclab
+source ~/miniconda3/etc/profile.d/conda.sh
+conda activate unitree_sim_env
+
+export LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libgcc_s.so.1:$LD_PRELOAD
+export CYCLONEDDS_URI='<CycloneDDS><Domain><General><NetworkInterfaceAddress>lo</NetworkInterfaceAddress></General></Domain></CycloneDDS>'
+
+python sim_main.py \
+  --device cuda:0 \
+  --enable_cameras \
+  --task Isaac-Move-Cylinder-G129-Dex1-Wholebody \
+  --enable_wholebody_dds --enable_dex1_dds \
+  --action_source dds_wholebody --robot_type g129 \
+  --stats_interval 10
+```
+
+2. **Send commands from the local keyboard** (optional sanity check):
+
+```bash
+cd ~/unitree_sim_isaaclab
+conda activate unitree_sim_env
+python send_commands_keyboard.py
+```
+
+Holding `W/A/S/D/Z/X/C` should print `commands: [...]` in the keyboard terminal and produce lines like:
+
+```text
+[run_command_use] bridge -> [0.6, 0.0, 0.0, 0.75]
+```
+
+in the sim logs. This confirms the sim is consuming run commands from the shared‑memory bridge.
+
+3. **Drive G1 from the MCP server** (see `/home/ubuntu/ros-mcp-server`):
+
+- Use the `control_g1_robot` or `command_send(robot="unitree_g1", command_type="velocity", ...)` tools.
+- These tools write `[x_vel, y_vel, yaw_vel, height]` into the shared‑memory bridge `isaac_run_command_bridge` and also attempt DDS.
+- `action_provider/action_provider_wh_dds.py` reads from this bridge each step and passes the command into the whole‑body policy.
+
+For detailed DDS/bridge troubleshooting and log patterns, see `docs/dds_control_troubleshooting.md`.
+
 ## 2、⚙️ Environment Setup and Running
 
 This project requires Isaac Sim 4.5.0/Isaac Sim 5.0.0 and Isaac Lab. You can refer to the [official installation guide](https://isaac-sim.github.io/IsaacLab/main/source/setup/installation/pip_installation.html)  or follow the steps below. The installation methods for Ubuntu 20.04 and Ubuntu 22.04 (and later versions) are different. Please choose the installation method based on your system version and GPU resources.

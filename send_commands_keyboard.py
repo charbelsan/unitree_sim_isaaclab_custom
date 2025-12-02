@@ -6,6 +6,11 @@
 import time
 from unitree_sdk2py.core.channel import ChannelPublisher, ChannelFactoryInitialize
 from unitree_sdk2py.idl.std_msgs.msg.dds_ import String_
+# shared-memory fallback (when DDS discovery misbehaves)
+import sys
+import os
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'dds'))
+from dds.sharedmemorymanager import SharedMemoryManager
 
 import threading
 import math
@@ -263,6 +268,8 @@ if __name__ == "__main__":
         ChannelFactoryInitialize(1)
         publisher = ChannelPublisher("rt/run_command/cmd", String_)
         publisher.Init()
+        # shared-memory bridge (fixed name so sim can read even if DDS fails)
+        shm_bridge = SharedMemoryManager("isaac_run_command_bridge", 512)
         print("DDS communication initialized")
         
         print("initializing keyboard controller...")
@@ -294,6 +301,12 @@ if __name__ == "__main__":
                 last_commands = commands_list.copy()
                 
             publish_reset_category(commands_str, publisher)
+            # write to shared memory bridge as a fallback path
+            try:
+                shm_bridge.write_data({"run_command": commands_list})
+            except Exception as e:
+                # non-fatal; DDS is primary path
+                pass
             
     except KeyboardInterrupt:
         print("\nprogram interrupted by user (Ctrl+C)")

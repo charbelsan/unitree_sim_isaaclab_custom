@@ -78,10 +78,15 @@ parser.add_argument("--camera_exclude", type=str, default="world_camera", help="
 
 parser.add_argument("--env_reward_interval", type=int, default=5, help="environment reward compute interval (steps)")
 parser.add_argument("--seed", type=int, default=42, help="environment seed")
+parser.add_argument("--disable_image_server", action="store_true", default=False, help="skip starting the image server (useful for automated tests or port conflicts)")
 
 # add AppLauncher parameters
 AppLauncher.add_app_launcher_args(parser)
 args_cli = parser.parse_args()
+
+print(f"[DEBUG] enable_cameras flag: {getattr(args_cli, 'enable_cameras', None)}")
+print(f"[DEBUG] headless flag: {getattr(args_cli, 'headless', None)}")
+print(f"[DEBUG] action source: {args_cli.action_source}")
 
 
 if args_cli.enable_dex3_dds and args_cli.enable_dex1_dds and args_cli.enable_inspire_dds:
@@ -177,7 +182,9 @@ def main():
     print("\ncreate environment...")
     try:
         env_cfg.seed = args_cli.seed
+        print(f"[DEBUG] Creating gym environment with task: {args_cli.task}")
         env = gym.make(args_cli.task, cfg=env_cfg).unwrapped
+        print(f"[DEBUG] Environment created successfully")
         env.seed(args_cli.seed)
         try:
             sensors_dict = getattr(env.scene, "sensors", {})
@@ -305,6 +312,8 @@ def main():
             print(f"[camera] failed to apply writer options: {e}")
     except Exception as e:
         print(f"\nFailed to create environment: {e}")
+        import traceback
+        traceback.print_exc()
         return
     
     # get robot stiffness and damping parameters from runtime environment
@@ -367,13 +376,16 @@ def main():
     # create controller
 
     if not args_cli.replay_data:
-        print("========= create image server =========")
-        try:
-            server = ImageServer(fps=30, Unit_Test=False)
-        except Exception as e:
-            print(f"Failed to create image server: {e}")
-            return
-        print("========= create image server success =========")
+        if args_cli.disable_image_server:
+            print("========= skip image server (disabled by flag) =========")
+        else:
+            print("========= create image server =========")
+            try:
+                server = ImageServer(fps=30, Unit_Test=False)
+            except Exception as e:
+                print(f"Failed to create image server: {e}")
+                return
+            print("========= create image server success =========")
         print("========= create dds =========")
         try:
             reset_pose_dds,sim_state_dds,dds_manager = create_dds_objects(args_cli,env)

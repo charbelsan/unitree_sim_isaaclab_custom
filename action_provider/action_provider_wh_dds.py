@@ -12,6 +12,10 @@ import threading
 from isaaclab.utils.buffers import CircularBuffer,DelayBuffer
 import os
 import ast
+
+# Direct DDS subscription (bypass dds_manager) to guarantee run_command reception
+from unitree_sdk2py.core.channel import ChannelSubscriber, ChannelFactoryInitialize
+from unitree_sdk2py.idl.std_msgs.msg.dds_ import String_
 project_root = os.environ.get("PROJECT_ROOT")
 class DDSRLActionProvider(ActionProvider):
     """Action provider based on DDS"""
@@ -25,6 +29,10 @@ class DDSRLActionProvider(ActionProvider):
         self.wh = args_cli.enable_wholebody_dds
         self.policy_path = f"{project_root}/"+args_cli.model_path
         self.env = env
+        # run_command cache (direct DDS subscriber) to avoid missing messages
+        self._cmd_lock = threading.Lock()
+        self._latest_run_cmd = [0.0, 0.0, 0.0, 0.8]
+        self._run_cmd_subscriber = None
         # Initialize DDS communication
         self.robot_dds = None
         self.gripper_dds = None
@@ -32,8 +40,17 @@ class DDSRLActionProvider(ActionProvider):
         self.inspire_dds = None
         self.run_command = None
         self._setup_dds()
+        self._setup_direct_run_command_subscriber()
         self._setup_joint_mapping()
         self.policy = self.load_policy(self.policy_path)
+
+        # shared-memory fallback bridge for run_command (written by send_commands_keyboard)
+        try:
+            self._run_command_bridge = SharedMemoryManager("isaac_run_command_bridge", 512)
+            print("[run_command_bridge] shared memory bridge initialized")
+        except Exception as e:
+            self._run_command_bridge = None
+            print(f"[run_command_bridge] init failed: {e}")
         
         # 预计算索引张量与复用缓冲
         device = self.env.device
@@ -97,6 +114,40 @@ class DDSRLActionProvider(ActionProvider):
             print(f"[{self.name}] DDS communication initialized")
         except Exception as e:
             print(f"[{self.name}] DDS initialization failed: {e}")
+
+    def _setup_direct_run_command_subscriber(self):
+        """Directly subscribe to run_command DDS topic to avoid missing messages.
+        Even if dds_manager wiring fails, this subscriber receives commands and
+        stores the latest value in `_latest_run_cmd`.
+        """
+        try:
+            # Ensure the global DDS domain is initialized
+            ChannelFactoryInitialize(1)
+
+            def _cb(msg: String_, info=None):
+                try:
+                    data = msg.data
+                    if isinstance(data, str):
+                        # accept list-like string
+                        parsed = ast.literal_eval(data) if data.startswith("[") else None
+                        if isinstance(parsed, list) and len(parsed) >= 4:
+                            with self._cmd_lock:
+                                self._latest_run_cmd = [float(parsed[0]), float(parsed[1]), float(parsed[2]), float(parsed[3])]
+                    elif hasattr(data, '__iter__'):
+                        lst = list(data)
+                        if len(lst) >= 4:
+                            with self._cmd_lock:
+                                self._latest_run_cmd = [float(lst[0]), float(lst[1]), float(lst[2]), float(lst[3])]
+                    # Log for debugging
+                    print(f"[run_command_direct] received: {self._latest_run_cmd}")
+                except Exception as e:
+                    print(f"[run_command_direct] callback error: {e}")
+
+            self._run_cmd_subscriber = ChannelSubscriber("rt/run_command/cmd", String_)
+            self._run_cmd_subscriber.Init(lambda m: _cb(m, None), 1)
+            print("[run_command_direct] subscriber initialized on rt/run_command/cmd (domain 1)")
+        except Exception as e:
+            print(f"[run_command_direct] failed to initialize subscriber: {e}")
     
     def _setup_joint_mapping(self):
         """Setup joint mapping"""
@@ -311,11 +362,43 @@ class DDSRLActionProvider(ActionProvider):
             return torch.tensor(ort_outs[0], device=self.env.device)
         return run_inference
     def compute_current_observations(self):
+        # Default command
         command = [0,0,0,0.8]  
-        run_command = self.run_command_dds.get_run_command()
+
+        # 1) Prefer the direct subscriber cache (robust even if dds_manager wiring fails)
+        try:
+            with self._cmd_lock:
+                direct_cmd = list(self._latest_run_cmd)
+            if len(direct_cmd) >=4:
+                command = [float(direct_cmd[0]), float(direct_cmd[1]), float(direct_cmd[2]), float(direct_cmd[3])]
+                print(f"[run_command_use] direct cache -> {command}")
+        except Exception as e:
+            print(f"[WARNING] failed to read direct run_command cache: {e}")
+
+        # 2) Shared-memory bridge from keyboard sender (robust fallback)
+        run_command = None
+        try:
+            if hasattr(self, "_run_command_bridge") and self._run_command_bridge:
+                run_command = self._run_command_bridge.read_data()
+                if run_command and 'run_command' in run_command:
+                    data = run_command['run_command']
+                    if isinstance(data, list) and len(data) >=4:
+                        command = [float(data[0]), float(data[1]), float(data[2]), float(data[3])]
+                        print(f"[run_command_use] bridge -> {command}")
+                        # don't overwrite with DDS if bridge already provided
+                        run_command = None
+        except Exception:
+            run_command = None
+
+        # 3) Also try the shared-memory DDS path (kept for compatibility)
+        if run_command is None:
+            try:
+                run_command = self.run_command_dds.get_run_command() if hasattr(self, 'run_command_dds') else None
+            except Exception:
+                run_command = None
+
         if run_command and 'run_command' in run_command:
             run_command_data = run_command['run_command']
-            
             if isinstance(run_command_data, str):
                 try:
                     run_command_list = ast.literal_eval(run_command_data)
@@ -328,14 +411,18 @@ class DDSRLActionProvider(ActionProvider):
                     print(f"[WARNING] cannot parse run_command string: {run_command_data}, error: {e}")
             else:
                 try:
-                    command[0] = float(run_command_data[0])
-                    command[1] = float(run_command_data[1])
-                    command[2] = float(run_command_data[2])
-                    command[3] = float(run_command_data[3])
+                        command[0] = float(run_command_data[0])
+                        command[1] = float(run_command_data[1])
+                        command[2] = float(run_command_data[2])
+                        command[3] = float(run_command_data[3])
+                        print(f"[run_command_use] shm_dds -> {command}")
                 except (IndexError, TypeError) as e:
                     print(f"[WARNING] cannot parse run_command data: {run_command_data}, error: {e}")
-            
-            self.run_command_dds.write_run_command([0.0,0,0,0.8])
+            # reset shared-memory command once consumed
+            try:
+                self.run_command_dds.write_run_command([0.0,0,0,0.8])
+            except Exception:
+                pass
       
         # command = [0.5,0.0,0.7,0.8]
         command = torch.tensor(command, device=self.env.device, dtype=torch.float32)
