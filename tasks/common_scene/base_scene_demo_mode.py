@@ -15,6 +15,7 @@ from tasks.common_config import   CameraBaseCfg  # isort: skip
 import os
 
 project_root = os.environ.get("PROJECT_ROOT")
+custom_room_usd = os.environ.get("UNITREE_CUSTOM_ROOM_USD")
 
 @configclass
 class TableCylinderSceneDemoCfg(InteractiveSceneCfg):
@@ -42,6 +43,24 @@ class TableCylinderSceneDemoCfg(InteractiveSceneCfg):
             )
         ),
     )
+
+    # Optional: load an external room USD (e.g. SAGE-3D) for navigation/demo testing.
+    # Usage:
+    #   export UNITREE_CUSTOM_ROOM_USD=/abs/path/to/room_with_collision.usda
+    # Notes:
+    # - Keep the default demo props (tables/object) so existing demo tasks still run.
+    # - The custom room is spawned under env-specific prim path for consistency.
+    if custom_room_usd:
+        room_walls = AssetBaseCfg(
+            prim_path="/World/envs/env_.*/Room",
+            init_state=AssetBaseCfg.InitialStateCfg(
+                pos=[0.0, 0.0, 0.0],
+                rot=[1.0, 0.0, 0.0, 0.0],
+            ),
+            spawn=UsdFileCfg(
+                usd_path=str(custom_room_usd),
+            ),
+        )
 
     # Back wall for visual context
     back_wall = AssetBaseCfg(

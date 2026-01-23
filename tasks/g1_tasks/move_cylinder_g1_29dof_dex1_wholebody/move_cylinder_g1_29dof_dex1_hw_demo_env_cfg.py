@@ -29,10 +29,14 @@ from tasks.common_event.event_manager import SimpleEvent, SimpleEventManager
 
 # USE DEMO-OPTIMIZED SCENE (removes heavy warehouse, keeps visual quality)
 from tasks.common_scene.base_scene_demo_mode import TableCylinderSceneDemoCfg
+import os
 
 ##
 # Scene definition
 ##
+
+_custom_room = os.environ.get("UNITREE_CUSTOM_ROOM_USD")
+_robot_init_pos = [0.0, 0.0, 0.8] if _custom_room else [-3.9, -2.81811, 0.8]
 
 @configclass
 class ObjectTableSceneCfg(TableCylinderSceneDemoCfg):
@@ -46,7 +50,7 @@ class ObjectTableSceneCfg(TableCylinderSceneDemoCfg):
 
     # Humanoid robot w/ arms higher
     robot: ArticulationCfg = G1RobotPresets.g1_29dof_dex1_wholebody(
-        init_pos=(-3.9, -2.81811, 0.8),
+        init_pos=_robot_init_pos,
         init_rot=(1, 0, 0, 0)
     )
 
