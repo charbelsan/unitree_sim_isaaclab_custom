@@ -52,7 +52,12 @@ class CameraBaseCfg:
             CameraCfg: camera configuration
         """
         if data_types is None:
+            # Default: RGB only (keeps performance for most tasks).
+            # For embodied navigation demos, enable depth output via env var:
+            #   UNITREE_CAMERA_ENABLE_DEPTH=1  -> adds distance_to_image_plane
             data_types = ["rgb"]
+            if os.getenv("UNITREE_CAMERA_ENABLE_DEPTH", "").strip() in {"1", "true", "yes"}:
+                data_types = ["rgb", "distance_to_image_plane"]
 
         return CameraCfg(
             prim_path=prim_path,

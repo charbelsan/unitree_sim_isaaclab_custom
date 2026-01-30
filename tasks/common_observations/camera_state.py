@@ -108,6 +108,7 @@ def get_camera_image(
     
     # get the camera images
     images = {}
+    depth_front = None
     # env.sim.render()
     
 
@@ -120,6 +121,18 @@ def get_camera_image(
             images["head"] = head_image.numpy()
         else:
             images["head"] = head_image.cpu().numpy()
+
+        # Optional depth output (meters) if camera data_types includes "distance_to_image_plane"
+        try:
+            out = env.scene["front_camera"].data.output
+            if isinstance(out, dict) and "distance_to_image_plane" in out:
+                dd = out["distance_to_image_plane"][0]
+                if dd.device.type == "cpu":
+                    depth_front = dd.numpy()
+                else:
+                    depth_front = dd.cpu().numpy()
+        except Exception:
+            depth_front = None
     
     # Left camera (left wrist camera)
     if "left_wrist_camera" in camera_keys:
@@ -173,10 +186,11 @@ def get_camera_image(
             # Also save to file for MCP access
             if "head" in images:
                 camera_saver.save_frame(images["head"], "front_camera")
+                if depth_front is not None and os.getenv("CAMERA_SAVE_DEPTH", "1") in {"1", "true", "yes"}:
+                    camera_saver.save_depth(depth_front, "front_camera")
         except Exception:
             pass
     elif not images:
         print("[camera_state] No camera images found in the environment")
 
     return _return_placeholder
-

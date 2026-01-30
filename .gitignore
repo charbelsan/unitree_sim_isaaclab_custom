@@ -84,6 +84,7 @@ build/
 install/
 .catkin_workspace
 *.pyc
+__pycache__/
 
 # Gazebo 相关
 *.world~
@@ -122,3 +123,7 @@ data/
 assets/
 assets.*
 assets
+
+# Local debug / downloaded artifacts (do not commit)
+headless_test_logs/
+unitree_sim_isaaclab_usds/

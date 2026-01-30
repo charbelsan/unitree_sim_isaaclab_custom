@@ -51,6 +51,11 @@ class DDSRLActionProvider(ActionProvider):
         except Exception as e:
             self._run_command_bridge = None
             print(f"[run_command_bridge] init failed: {e}")
+        # Optional debug: print bridge header for first N calls.
+        try:
+            self._bridge_debug_steps = int(os.getenv("RUN_COMMAND_BRIDGE_DEBUG_STEPS", "0") or "0")
+        except Exception:
+            self._bridge_debug_steps = 0
         
         # 预计算索引张量与复用缓冲
         device = self.env.device
@@ -365,30 +370,42 @@ class DDSRLActionProvider(ActionProvider):
         # Default command
         command = [0,0,0,0.8]  
 
-        # 1) Prefer the direct subscriber cache (robust even if dds_manager wiring fails)
-        try:
-            with self._cmd_lock:
-                direct_cmd = list(self._latest_run_cmd)
-            if len(direct_cmd) >=4:
-                command = [float(direct_cmd[0]), float(direct_cmd[1]), float(direct_cmd[2]), float(direct_cmd[3])]
-                print(f"[run_command_use] direct cache -> {command}")
-        except Exception as e:
-            print(f"[WARNING] failed to read direct run_command cache: {e}")
-
-        # 2) Shared-memory bridge from keyboard sender (robust fallback)
-        run_command = None
+        # 0) Shared-memory bridge (highest priority for robustness)
         try:
             if hasattr(self, "_run_command_bridge") and self._run_command_bridge:
+                if getattr(self, "_bridge_debug_steps", 0) > 0:
+                    try:
+                        # peek header: timestamp + length
+                        ts = int.from_bytes(self._run_command_bridge.shm.buf[0:4], 'little')
+                        ln = int.from_bytes(self._run_command_bridge.shm.buf[4:8], 'little')
+                        print(f"[run_command_bridge_dbg] ts={ts} len={ln}")
+                    except Exception as e:
+                        print(f"[run_command_bridge_dbg] header read failed: {e}")
+                    self._bridge_debug_steps -= 1
+
                 run_command = self._run_command_bridge.read_data()
                 if run_command and 'run_command' in run_command:
                     data = run_command['run_command']
                     if isinstance(data, list) and len(data) >=4:
                         command = [float(data[0]), float(data[1]), float(data[2]), float(data[3])]
                         print(f"[run_command_use] bridge -> {command}")
-                        # don't overwrite with DDS if bridge already provided
-                        run_command = None
         except Exception:
-            run_command = None
+            pass
+
+        # 1) Prefer the direct subscriber cache (robust even if dds_manager wiring fails)
+        try:
+            with self._cmd_lock:
+                direct_cmd = list(self._latest_run_cmd)
+            if len(direct_cmd) >=4:
+                # Only override bridge-derived command if bridge was not active (command still default).
+                if command == [0, 0, 0, 0.8] or command == [0.0, 0.0, 0.0, 0.8]:
+                    command = [float(direct_cmd[0]), float(direct_cmd[1]), float(direct_cmd[2]), float(direct_cmd[3])]
+                    print(f"[run_command_use] direct cache -> {command}")
+        except Exception as e:
+            print(f"[WARNING] failed to read direct run_command cache: {e}")
+	
+        # 2) Legacy: shared-memory DDS path (kept for compatibility)
+        run_command = None
 
         # 3) Also try the shared-memory DDS path (kept for compatibility)
         if run_command is None:
