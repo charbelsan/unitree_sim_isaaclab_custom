@@ -12,6 +12,9 @@ class CameraSaver:
     """Saves camera frames to file for external access"""
 
     def __init__(self, save_dir="/tmp"):
+        # Allow multiple sims to run concurrently without fighting over `/tmp/g1_*_latest.*`.
+        # This is also useful for debugging/validation runs (e.g., SAGE-3D GPU checks).
+        save_dir = os.environ.get("G1_CAMERA_SAVE_DIR", save_dir)
         self.save_dir = Path(save_dir)
         self.save_dir.mkdir(exist_ok=True)
         self.latest_frame_path = self.save_dir / "g1_camera_latest.png"
